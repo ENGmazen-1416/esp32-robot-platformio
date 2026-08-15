@@ -1,0 +1,596 @@
+#include "lidar.h"
+#include "config.h"
+
+// ================================================================================================
+// 📡 LIDAR MANAGER IMPLEMENTATION
+// ================================================================================================
+
+// Static instance pointer
+LidarManager* LidarManager::instance = nullptr;
+
+LidarManager::LidarManager() {
+    lidarSerial = nullptr;
+    rplidar = nullptr;
+    motorPin = 0;
+    motorSpeed = 255;
+    isScanning = false;
+    lastUpdateTime = 0;
+    pointCount = 0;
+    minDistance = 9999.0;
+    maxDistance = 0.0;
+    debugPrintEnabled = true;  // مفعّل افتراضياً
+    streamingEnabled = false;
+    lidarTaskHandle = nullptr;
+    
+    frontMinDist = 9999.0;
+    backMinDist = 9999.0;
+    leftMinDist = 9999.0;
+    rightMinDist = 9999.0;
+    
+    // Clear scan data
+    for(int i = 0; i < MAX_POINTS; i++) {
+        scanData[i].angle = i;
+        scanData[i].distance = 0;
+        scanData[i].quality = 0;
+        scanData[i].valid = false;
+    }
+    
+    instance = this;
+}
+
+LidarManager::~LidarManager() {
+    if(isScanning) {
+        stopScan();
+    }
+    stopMotor();
+    
+    if(rplidar) {
+        delete rplidar;
+    }
+}
+
+// ✅ Task للـ LiDAR - يعمل على Core 1 منفصل!
+void LidarManager::lidarTask(void* param) {
+    LidarManager* lidar = (LidarManager*)param;
+    
+    #if DEBUG_MODE
+    Serial.printf("✅ LiDAR Task started on Core %d\n", xPortGetCoreID());
+    #endif
+    
+    while(true) {
+        if(lidar->isScanning && lidar->rplidar) {
+            // Handle incoming data - 1 time per loop (أولوية للمحركات!)
+            for(int i = 0; i < 1; i++) {
+                int8_t result = lidar->rplidar->handleData(false, false);
+                
+                if(result < 0) {
+                    #if DEBUG_MODE
+                    static unsigned long lastErrorPrint = 0;
+                    if(millis() - lastErrorPrint > 5000) {
+                        Serial.println("❌ LiDAR data error");
+                        lastErrorPrint = millis();
+                    }
+                    #endif
+                    break;
+                }
+            }
+        }
+        
+        // أعط وقت أطول لمهام أخرى (Hall Sensors ISR أولوية!)
+        vTaskDelay(5);  // 5ms delay ✅
+    }
+}
+
+void LidarManager::begin(int rx, int tx, int motorPwmPin) {
+    motorPin = motorPwmPin;
+    
+    // Setup motor PWM (using old API for compatibility)
+    ledcSetup(PWM_CHANNEL_LIDAR, 25000, 8);  // 25kHz, 8-bit
+    ledcAttachPin(motorPin, PWM_CHANNEL_LIDAR);
+    ledcWrite(PWM_CHANNEL_LIDAR, 0);
+    
+    #if DEBUG_MODE
+    Serial.printf("✅ LiDAR Motor: GPIO%d\n", motorPin);
+    #endif
+    
+    // Setup Serial2 for LiDAR
+    lidarSerial = new HardwareSerial(2);
+    
+    // Create RPlidar object
+    rplidar = new RPlidar(*lidarSerial);
+    rplidar->init(rx, tx);
+    
+    #if DEBUG_MODE
+    Serial.printf("✅ LiDAR Serial: RX=%d, TX=%d\n", rx, tx);
+    #endif
+    
+    // Set callback
+    rplidar->postParseCallback = dataCallback;
+    
+    // Check connection
+    if(!rplidar->connectionCheck()) {
+        #if DEBUG_MODE
+        Serial.println("❌ LiDAR connection failed!");
+        #endif
+    } else {
+        #if DEBUG_MODE
+        Serial.println("✅ LiDAR connected");
+        #endif
+    }
+}
+
+void LidarManager::startMotor() {
+    ledcWrite(PWM_CHANNEL_LIDAR, motorSpeed);
+    
+    #if DEBUG_MODE
+    Serial.printf("✅ LiDAR motor started - speed: %d\n", motorSpeed);
+    #endif
+}
+
+void LidarManager::stopMotor() {
+    ledcWrite(PWM_CHANNEL_LIDAR, 0);
+    
+    #if DEBUG_MODE
+    Serial.println("⛔ LiDAR motor stopped");
+    #endif
+}
+
+void LidarManager::setMotorSpeed(int speed) {
+    motorSpeed = constrain(speed, 50, 255);
+    if(isScanning) {
+        ledcWrite(PWM_CHANNEL_LIDAR, motorSpeed);
+    }
+}
+
+bool LidarManager::startScan() {
+    if(!rplidar) {
+        return false;
+    }
+    
+    // Start motor first
+    startMotor();
+    delay(1000);  // Wait for motor to stabilize
+    
+    // Start express scan (boost mode)
+    bool success = rplidar->startExpressScan(EXPRESS_SCAN_WORKING_MODE_BOOST);
+    
+    if(success) {
+        isScanning = true;
+        pointCount = 0;
+        minDistance = 9999.0;
+        maxDistance = 0.0;
+        lastUpdateTime = millis();
+        
+        // مسح البيانات القديمة
+        for(int i = 0; i < MAX_POINTS; i++) {
+            scanData[i].valid = false;
+            scanData[i].distance = 0;
+        }
+        
+        // ✅ إنشاء Task على Core 1 (منفصل تماماً!)
+        if(lidarTaskHandle == nullptr) {
+            xTaskCreatePinnedToCore(
+                lidarTask,          // الـ function
+                "LidarTask",        // اسم الـ task
+                8192,               // حجم Stack (8KB) ✅ زيادة لمنع Stack Overflow!
+                this,               // معامل (pointer للـ object)
+                1,                  // أولوية منخفضة (المحركات أهم!)
+                &lidarTaskHandle,   // handle للتحكم
+                1                   // ✅ Core 1 (منفصل!)
+            );
+        }
+        
+        #if DEBUG_MODE
+        Serial.println("✅ LiDAR scanning started");
+        if(debugPrintEnabled) {
+            Serial.println("📊 Continuous debug printing: ON");
+        } else {
+            Serial.println("🔇 Continuous debug printing: OFF");
+        }
+        #endif
+    } else {
+        stopMotor();
+        
+        #if DEBUG_MODE
+        Serial.println("❌ LiDAR scan start failed");
+        #endif
+    }
+    
+    return success;
+}
+
+void LidarManager::stopScan() {
+    if(rplidar && isScanning) {
+        rplidar->stopScan();
+        isScanning = false;
+        stopMotor();
+        
+        // ✅ إيقاف وحذف الـ Task
+        if(lidarTaskHandle != nullptr) {
+            vTaskDelete(lidarTaskHandle);
+            lidarTaskHandle = nullptr;
+        }
+        
+        #if DEBUG_MODE
+        Serial.println("⛔ LiDAR scanning stopped");
+        Serial.println("⛔ LiDAR Task terminated");
+        #endif
+    }
+}
+
+void LidarManager::update() {
+    // ✅ لا حاجة لهذه الدالة - الـ Task على Core 1 يتولى المهمة!
+    // تُترك فارغة للتوافق مع الكود القديم
+    return;
+}
+
+void LidarManager::dataCallback(RPlidar* lidar, uint16_t dist, uint16_t angle_q6, uint8_t newRotFlag, int8_t quality) {
+    if(instance) {
+        instance->processDataPoint(dist, angle_q6, newRotFlag, quality);
+    }
+}
+
+void LidarManager::processDataPoint(uint16_t dist, uint16_t angle_q6, uint8_t newRotFlag, int8_t quality) {
+    // Express mode يعطي المسافة بـ mm مباشرة
+    float distance = dist / 10.0;  // mm to cm
+    float angle = angle_q6 / 64.0;  // q6 format: angle_q6 >> 6 = angle_q6 / 64
+    
+    // Ignore invalid data (RPLidar A1/A2 max range: 12m = 1200cm)
+    if(distance <= 0 || distance > 1200) {
+        return;  // تجاهل البيانات غير الصحيحة
+    }
+    
+    pointCount++;
+    
+    // Update min and max distance
+    if(distance > 0) {
+        if(distance < minDistance) {
+            minDistance = distance;
+        }
+        if(distance > maxDistance) {
+            maxDistance = distance;
+        }
+    }
+    
+    // Store in array (round angle to nearest degree)
+    int angleIndex = (int)(angle + 0.5) % 360;
+    
+    scanData[angleIndex].angle = angle;
+    scanData[angleIndex].distance = distance;
+    scanData[angleIndex].quality = quality;
+    scanData[angleIndex].valid = true;
+    
+    // Print every 0.2 seconds (200ms) for real-time monitoring
+    if(debugPrintEnabled && (millis() - lastUpdateTime >= 200)) {
+        updateZoneDistances();
+        
+        // عد النقاط الصحيحة في المصفوفة
+        int validCount = 0;
+        int zone1 = 0;  // 0-90°
+        int zone2 = 0;  // 90-180°
+        int zone3 = 0;  // 180-270°
+        int zone4 = 0;  // 270-360°
+        
+        for(int i = 0; i < MAX_POINTS; i++) {
+            if(scanData[i].valid && scanData[i].distance > 0) {
+                validCount++;
+                
+                // توزيع حسب الزوايا
+                if(i < 90) zone1++;
+                else if(i < 180) zone2++;
+                else if(i < 270) zone3++;
+                else zone4++;
+            }
+        }
+        
+        Serial.printf("📊 LiDAR: Points=%d, Valid=%d | Front=%.0fcm | Right=%.0fcm | Back=%.0fcm | Left=%.0fcm | Range: %.0f-%.0fcm\n", 
+                     pointCount, validCount, frontMinDist, rightMinDist, backMinDist, leftMinDist, minDistance, maxDistance);
+        Serial.printf("🔍 Zones: 0-90°=%d | 90-180°=%d | 180-270°=%d | 270-360°=%d\n", 
+                     zone1, zone2, zone3, zone4);
+        
+        lastUpdateTime = millis();
+        pointCount = 0;
+        minDistance = 9999.0;
+        maxDistance = 0.0;
+    }
+    
+    // Update zone distances every rotation
+    if(newRotFlag) {
+        updateZoneDistances();
+    }
+}
+
+void LidarManager::updateZoneDistances() {
+    frontMinDist = 9999.0;
+    backMinDist = 9999.0;
+    leftMinDist = 9999.0;
+    rightMinDist = 9999.0;
+    
+    int frontCount = 0, rightCount = 0, leftCount = 0;
+    
+    // Front: 315-45° (0° ± 45°)
+    for(int i = 315; i < 360; i++) {
+        if(scanData[i].valid && scanData[i].distance > 0 && scanData[i].distance < 1200) {
+            if(scanData[i].distance < frontMinDist) {
+                frontMinDist = scanData[i].distance;
+            }
+            frontCount++;
+        }
+    }
+    for(int i = 0; i <= 45; i++) {
+        if(scanData[i].valid && scanData[i].distance > 0 && scanData[i].distance < 1200) {
+            if(scanData[i].distance < frontMinDist) {
+                frontMinDist = scanData[i].distance;
+            }
+            frontCount++;
+        }
+    }
+    
+    // Right: 45-135° (90° ± 45°)
+    for(int i = 45; i <= 135; i++) {
+        if(scanData[i].valid && scanData[i].distance > 0 && scanData[i].distance < 1200) {
+            if(scanData[i].distance < rightMinDist) {
+                rightMinDist = scanData[i].distance;
+            }
+            rightCount++;
+        }
+    }
+    
+    // Back: 135-225° (180° ± 45°) - ✅ تم تفعيل الكشف الخلفي
+    int backCount = 0;
+    for(int i = 135; i <= 225; i++) {
+        if(scanData[i].valid && scanData[i].distance > 0 && scanData[i].distance < 1200) {
+            if(scanData[i].distance < backMinDist) {
+                backMinDist = scanData[i].distance;
+            }
+            backCount++;
+        }
+    }
+    
+    // Left: 225-315° (270° ± 45°)
+    for(int i = 225; i <= 315; i++) {
+        if(scanData[i].valid && scanData[i].distance > 0 && scanData[i].distance < 1200) {
+            if(scanData[i].distance < leftMinDist) {
+                leftMinDist = scanData[i].distance;
+            }
+            leftCount++;
+        }
+    }
+    
+    // إذا لم تكن هناك نقاط valid، اجعلها 0 بدلاً من 9999
+    if(frontCount == 0) frontMinDist = 0;
+    if(rightCount == 0) rightMinDist = 0;
+    if(backCount == 0) backMinDist = 0;
+    if(leftCount == 0) leftMinDist = 0;
+}
+
+bool LidarManager::isActive() {
+    return isScanning;
+}
+
+int LidarManager::getPointCount() {
+    return pointCount;
+}
+
+float LidarManager::getMinDistance() {
+    return minDistance;
+}
+
+float LidarManager::getMaxDistance() {
+    return maxDistance;
+}
+
+float LidarManager::getFrontDistance() {
+    return frontMinDist;
+}
+
+float LidarManager::getBackDistance() {
+    return backMinDist;
+}
+
+float LidarManager::getLeftDistance() {
+    return leftMinDist;
+}
+
+float LidarManager::getRightDistance() {
+    return rightMinDist;
+}
+
+float LidarManager::getDistanceAtAngle(int angle) {
+    angle = angle % 360;
+    if(angle < 0) angle += 360;
+    
+    if(scanData[angle].valid) {
+        return scanData[angle].distance;
+    }
+    return 0;
+}
+
+void LidarManager::enableDebugPrint(bool enable) {
+    debugPrintEnabled = enable;
+    
+    #if DEBUG_MODE
+    Serial.println("═══════════════════════════════════════");
+    if(enable) {
+        Serial.println("✅ LiDAR Debug Print ENABLED");
+    } else {
+        Serial.println("🔇 LiDAR Debug Print DISABLED");
+    }
+    Serial.println("═══════════════════════════════════════");
+    #endif
+}
+
+bool LidarManager::isDebugPrintEnabled() {
+    return debugPrintEnabled;
+}
+
+String LidarManager::getStatus() {
+    String status = "LiDAR: ";
+    status += isScanning ? "ACTIVE" : "STOPPED";
+    status += " | Front: " + String((int)frontMinDist) + "cm";
+    status += " | Right: " + String((int)rightMinDist) + "cm";
+    status += " | Back: " + String((int)backMinDist) + "cm";
+    status += " | Left: " + String((int)leftMinDist) + "cm";
+    return status;
+}
+
+// ================================================================================================
+// 📡 SLAM DATA STREAMING
+// ================================================================================================
+
+void LidarManager::startStreaming() {
+    streamingEnabled = true;
+    
+    #if DEBUG_MODE
+    Serial.println("✅ LiDAR SLAM Streaming STARTED");
+    #endif
+}
+
+void LidarManager::stopStreaming() {
+    streamingEnabled = false;
+    
+    #if DEBUG_MODE
+    Serial.println("⛔ LiDAR SLAM Streaming STOPPED");
+    #endif
+}
+
+bool LidarManager::isStreaming() {
+    return streamingEnabled;
+}
+
+String LidarManager::getAllScanPoints() {
+    if(!isScanning) {
+        return "SLAM:ERROR";
+    }
+    
+    // تنسيق جديد: "SLAM:x,y,angle|angle1,dist1;angle2,dist2;...;angleN,distN"
+    String data = "SLAM:";
+    
+    // 1️⃣ إضافة موقع الروبوت (Pose) - ✅ مع تطبيع الزاوية
+    float normalizedAngle = currentPose.angle;
+    while (normalizedAngle >= 360.0) normalizedAngle -= 360.0;
+    while (normalizedAngle < 0.0) normalizedAngle += 360.0;
+    
+    data += String(currentPose.x, 1);  // x position
+    data += ",";
+    data += String(currentPose.y, 1);  // y position
+    data += ",";
+    data += String(normalizedAngle, 1);  // ✅ زاوية مطبّعة
+    data += "|";  // فاصل بين الموقع والنقاط
+    
+    // 2️⃣ إضافة نقاط الليدار
+    int validPoints = 0;
+    
+    // إرسال نقاط بفاصل 5 درجات (72 نقطة - تغطية 360° كاملة) - ✅ تقليل الكثافة
+    for(int i = 0; i < MAX_POINTS; i += 5) {
+        if(scanData[i].valid && scanData[i].distance > 0 && scanData[i].distance < 1200) {
+            if(validPoints > 0) {
+                data += ";";
+            }
+            // تنسيق مختصر جداً: angle,dist
+            data += String((int)scanData[i].angle);
+            data += ",";
+            data += String((int)scanData[i].distance);
+            validPoints++;
+            
+            // حد أقصى 60 نقطة أو 450 بايت ✅ تقليل العدد
+            if(validPoints >= 60 || data.length() > 450) {
+                break;
+            }
+        }
+    }
+    
+    if(validPoints == 0) {
+        return "SLAM:NODATA";
+    }
+    
+    #if DEBUG_MODE
+    static unsigned long lastSlamPrint = 0;
+    if (millis() - lastSlamPrint > 2000) {  // كل ثانيتين
+        Serial.printf("📡 SLAM: %d chars, %d pts | Pose: X=%.1f Y=%.1f θ=%.1f°\n", 
+                      data.length(), validPoints, currentPose.x, currentPose.y, normalizedAngle);
+        lastSlamPrint = millis();
+    }
+    #endif
+    
+    return data;
+}
+
+// ================================================================================================
+// 🤖 ROBOT POSE MANAGEMENT
+// ================================================================================================
+
+/**
+ * تحديث موقع الروبوت (نسبي)
+ * deltaX, deltaY: بالـ cm
+ * deltaAngle: بالدرجات
+ */
+void LidarManager::updatePose(float deltaX, float deltaY, float deltaAngle) {
+    // تحديث الزاوية أولاً
+    currentPose.angle += deltaAngle;
+    
+    // تطبيع الزاوية (0-360)
+    while (currentPose.angle >= 360.0) currentPose.angle -= 360.0;
+    while (currentPose.angle < 0.0) currentPose.angle += 360.0;
+    
+    // تحديث الموقع (مع الأخذ بعين الاعتبار الزاوية الحالية)
+    float angleRad = currentPose.angle * DEG_TO_RAD;
+    currentPose.x += deltaX * cos(angleRad) - deltaY * sin(angleRad);
+    currentPose.y += deltaX * sin(angleRad) + deltaY * cos(angleRad);
+    
+    #if DEBUG_MODE
+    // طباعة التحديث كل 20 ثانية فقط لتجنب إغراق السريال
+    static unsigned long lastUpdatePrint = 0;
+    if (millis() - lastUpdatePrint > 20000) {
+        Serial.printf("🤖 Pose Updated: (%.1f, %.1f, %.1f°)\n", 
+                      currentPose.x, currentPose.y, currentPose.angle);
+        lastUpdatePrint = millis();
+    }
+    #endif
+}
+
+/**
+ * تعيين موقع الروبوت (مطلق)
+ */
+void LidarManager::setPose(float x, float y, float angle) {
+    currentPose.x = x;
+    currentPose.y = y;
+    currentPose.angle = angle;
+    
+    // ✅ تطبيع الزاوية (0-360)
+    while (currentPose.angle >= 360.0) currentPose.angle -= 360.0;
+    while (currentPose.angle < 0.0) currentPose.angle += 360.0;
+    
+    #if DEBUG_MODE
+    // طباعة الموقع كل 2 ثانية فقط
+    static unsigned long lastPosePrint = 0;
+    if (millis() - lastPosePrint > 2000) {
+        Serial.printf("🤖 Pose: (%.1f, %.1f, %.1f°)\n", 
+                      currentPose.x, currentPose.y, currentPose.angle);
+        lastPosePrint = millis();
+    }
+    #endif
+}
+
+/**
+ * قراءة موقع الروبوت
+ */
+void LidarManager::getPose(float &x, float &y, float &angle) {
+    x = currentPose.x;
+    y = currentPose.y;
+    angle = currentPose.angle;
+}
+
+/**
+ * إعادة تعيين موقع الروبوت للأصل
+ */
+void LidarManager::resetPose() {
+    currentPose.x = 0;
+    currentPose.y = 0;
+    currentPose.angle = 0;
+    
+    #if DEBUG_MODE
+    Serial.println("🤖 Pose Reset to Origin (0, 0, 0°)");
+    #endif
+}
+

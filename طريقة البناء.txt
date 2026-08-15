@@ -1,0 +1,8 @@
+# Build فقط
+cd E:\E\esp32_platformio_project ; python -m platformio run
+
+# نسخ firmware.bin
+Copy-Item "E:\E\esp32_platformio_project\.pio\build\esp32dev\firmware.bin" "E:\E\esp32_platformio_project\firmware.bin" -Force
+
+# Build + Upload
+cd E:\E\esp32_platformio_project ; python -m platformio run -t upload

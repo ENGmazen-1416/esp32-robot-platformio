@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>خريطة توصيلات ESP32 - روبوت إقرأ</title>
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Cairo', sans-serif;
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+            min-height: 100vh;
+            color: #fff;
+            padding: 20px;
+        }
+        
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+        
+        header {
+            text-align: center;
+            margin-bottom: 40px;
+        }
+        
+        h1 {
+            font-size: 2.5rem;
+            background: linear-gradient(90deg, #00d4ff, #00ff88);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            margin-bottom: 10px;
+        }
+        
+        .subtitle {
+            color: #8892b0;
+            font-size: 1.2rem;
+        }
+        
+        .main-layout {
+            display: grid;
+            grid-template-columns: 1fr auto 1fr;
+            gap: 30px;
+            align-items: start;
+        }
+        
+        .esp32-board {
+            background: linear-gradient(145deg, #2d3436, #1e272e);
+            border-radius: 20px;
+            padding: 30px 20px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+            border: 3px solid #00d4ff;
+            position: relative;
+            min-width: 280px;
+        }
+        
+        .esp32-board::before {
+            content: 'ESP32';
+            position: absolute;
+            top: 10px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: #00d4ff;
+            color: #1a1a2e;
+            padding: 5px 20px;
+            border-radius: 5px;
+            font-weight: bold;
+            font-size: 1.2rem;
+        }
+        
+        .chip {
+            background: linear-gradient(145deg, #4a4a4a, #2d2d2d);
+            width: 80px;
+            height: 80px;
+            margin: 40px auto 20px;
+            border-radius: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.8rem;
+            color: #ccc;
+            border: 2px solid #666;
+        }
+        
+        .pins-container {
+            display: flex;
+            justify-content: space-between;
+            margin-top: 20px;
+        }
+        
+        .pin-column {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        
+        .pin {
+            background: #ffd700;
+            width: 35px;
+            height: 18px;
+            border-radius: 3px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.65rem;
+            color: #1a1a2e;
+            font-weight: bold;
+        }
+        
+        .pin.used {
+            background: #00ff88;
+            animation: pulse 2s infinite;
+        }
+        
+        @keyframes pulse {
+            0%, 100% { box-shadow: 0 0 5px #00ff88; }
+            50% { box-shadow: 0 0 15px #00ff88; }
+        }
+        
+        .connections-panel {
+            background: rgba(255,255,255,0.05);
+            border-radius: 15px;
+            padding: 20px;
+            backdrop-filter: blur(10px);
+        }
+        
+        .section-title {
+            font-size: 1.3rem;
+            margin-bottom: 15px;
+            padding-bottom: 10px;
+            border-bottom: 2px solid;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        
+        .connection-item {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+            padding: 12px;
+            margin-bottom: 10px;
+            background: rgba(255,255,255,0.03);
+            border-radius: 10px;
+            transition: all 0.3s ease;
+            border-right: 4px solid;
+        }
+        
+        .connection-item:hover {
+            background: rgba(255,255,255,0.1);
+            transform: translateX(-5px);
+        }
+        
+        .gpio-badge {
+            background: linear-gradient(145deg, #333, #222);
+            padding: 8px 12px;
+            border-radius: 8px;
+            font-weight: bold;
+            min-width: 70px;
+            text-align: center;
+            font-size: 0.9rem;
+        }
+        
+        .connection-info {
+            flex: 1;
+        }
+        
+        .connection-name {
+            font-weight: 600;
+            margin-bottom: 3px;
+        }
+        
+        .connection-type {
+            font-size: 0.8rem;
+            color: #8892b0;
+        }
+        
+        /* Color themes for different sections */
+        .motors { border-color: #ff6b35; }
+        .motors .section-title { border-color: #ff6b35; color: #ff6b35; }
+        .motors .gpio-badge { border: 2px solid #ff6b35; }
+        
+        .sensors { border-color: #00d4ff; }
+        .sensors .section-title { border-color: #00d4ff; color: #00d4ff; }
+        .sensors .gpio-badge { border: 2px solid #00d4ff; }
+        
+        .lidar { border-color: #a855f7; }
+        .lidar .section-title { border-color: #a855f7; color: #a855f7; }
+        .lidar .gpio-badge { border: 2px solid #a855f7; }
+        
+        .encoders { border-color: #fbbf24; }
+        .encoders .section-title { border-color: #fbbf24; color: #fbbf24; }
+        .encoders .gpio-badge { border: 2px solid #fbbf24; }
+        
+        .peripherals { border-color: #10b981; }
+        .peripherals .section-title { border-color: #10b981; color: #10b981; }
+        .peripherals .gpio-badge { border: 2px solid #10b981; }
+        
+        .power { border-color: #ef4444; }
+        .power .section-title { border-color: #ef4444; color: #ef4444; }
+        .power .gpio-badge { border: 2px solid #ef4444; }
+        
+        /* PWM Channels section */
+        .pwm-section {
+            margin-top: 40px;
+            background: rgba(255,255,255,0.05);
+            border-radius: 15px;
+            padding: 25px;
+        }
+        
+        .pwm-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 15px;
+            margin-top: 20px;
+        }
+        
+        .pwm-card {
+            background: linear-gradient(145deg, #2d3436, #1e272e);
+            padding: 20px;
+            border-radius: 12px;
+            text-align: center;
+            border-top: 4px solid #00d4ff;
+        }
+        
+        .pwm-channel {
+            font-size: 2rem;
+            font-weight: bold;
+            color: #00d4ff;
+        }
+        
+        .pwm-label {
+            margin-top: 10px;
+            color: #8892b0;
+            font-size: 0.9rem;
+        }
+        
+        /* Summary section */
+        .summary {
+            margin-top: 40px;
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 20px;
+        }
+        
+        .summary-card {
+            background: linear-gradient(145deg, rgba(0,212,255,0.1), rgba(0,255,136,0.1));
+            padding: 25px;
+            border-radius: 15px;
+            text-align: center;
+            border: 1px solid rgba(0,212,255,0.3);
+        }
+        
+        .summary-icon {
+            font-size: 2.5rem;
+            margin-bottom: 10px;
+        }
+        
+        .summary-number {
+            font-size: 2rem;
+            font-weight: bold;
+            color: #00ff88;
+        }
+        
+        .summary-label {
+            color: #8892b0;
+            margin-top: 5px;
+        }
+        
+        footer {
+            text-align: center;
+            margin-top: 50px;
+            padding: 20px;
+            color: #8892b0;
+            font-size: 0.9rem;
+        }
+        
+        @media (max-width: 1200px) {
+            .main-layout {
+                grid-template-columns: 1fr;
+            }
+            
+            .esp32-board {
+                margin: 0 auto;
+            }
+            
+            .pwm-grid {
+                grid-template-columns: repeat(2, 1fr);
+            }
+            
+            .summary {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🤖 خريطة توصيلات ESP32</h1>
+            <p class="subtitle">روبوت إقرأ - RoboNoor2 | ESP32 DevKit V1</p>
+        </header>
+        
+        <div class="main-layout">
+            <!-- Left Panel - Motors & Sensors -->
+            <div>
+                <div class="connections-panel motors">
+                    <h3 class="section-title">⚡ المحركات (Motors)</h3>
+                    <div class="connection-item">
+                        <span class="gpio-badge">GPIO 25</span>
+                        <div class="connection-info">
+                            <div class="connection-name">MOTOR_RIGHT_DIR</div>
+                            <div class="connection-type">Output - اتجاه محرك يمين</div>
+                        </div>
+                    </div>
+                    <div class="connection-item">
+                        <span class="gpio-badge">GPIO 26</span>
+                        <div class="connection-info">
+                            <div class="connection-name">MOTOR_RIGHT_PWM</div>
+                            <div class="connection-type">PWM Ch.0 - سرعة محرك يمين</div>
+                        </div>
+                    </div>
+                    <div class="connection-item">
+                        <span class="gpio-badge">GPIO 27</span>
+                        <div class="connection-info">
+                            <div class="connection-name">MOTOR_LEFT_DIR</div>
+                            <div class="connection-type">Output - اتجاه محرك يسار</div>
+                        </div>
+                    </div>
+                    <div class="connection-item">
+                        <span class="gpio-badge">GPIO 14</span>
+                        <div class="connection-info">
+                            <div class="connection-name">MOTOR_LEFT_PWM</div>
+                            <div class="connection-type">PWM Ch.1 - سرعة محرك يسار</div>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="connections-panel sensors" style="margin-top: 20px;">
+                    <h3 class="section-title">📏 حساس المسافة (Ultrasonic)</h3>
+                    <div class="connection-item">
+                        <span class="gpio-badge">GPIO 32</span>
+                        <div class="connection-info">
+                            <div class="connection-name">ULTRASONIC_TRIG</div>
+                            <div class="connection-type">Output - إرسال الموجات</div>
+                        </div>
+                    </div>
+                    <div class="connection-item">
+                        <span class="gpio-badge">GPIO 33</span>
+                        <div class="connection-info">
+                            <div class="connection-name">ULTRASONIC_ECHO</div>
+                            <div class="connection-type">Input - استقبال الموجات</div>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="connections-panel encoders" style="margin-top: 20px;">
+                    <h3 class="section-title">🧲 حساسات Hall (Encoders)</h3>
+                    <div class="connection-item">
+                        <span class="gpio-badge">GPIO 15</span>
+                        <div class="connection-info">
+                            <div class="connection-name">HALL_RIGHT_A</div>
+                            <div class="connection-type">Input ISR - يمين قناة A</div>
+                        </div>
+                    </div>
+                    <div class="connection-item">
+                        <span class="gpio-badge">GPIO 4</span>
+                        <div class="connection-info">
+                            <div class="connection-name">HALL_RIGHT_B</div>
+                            <div class="connection-type">Input ISR - يمين قناة B</div>
+                        </div>
+                    </div>
+                    <div class="connection-item">
+                        <span class="gpio-badge">GPIO 18</span>
+                        <div class="connection-info">
+                            <div class="connection-name">HALL_LEFT_A</div>
+                            <div class="connection-type">Input ISR - يسار قناة A</div>
+                        </div>
+                    </div>
+                    <div class="connection-item">
+                        <span class="gpio-badge">GPIO 19</span>
+                        <div class="connection-info">
+                            <div class="connection-name">HALL_LEFT_B</div>
+                            <div class="connection-type">Input ISR - يسار قناة B</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Center - ESP32 Board -->
+            <div class="esp32-board">
+                <div class="chip">ESP32<br>WROOM</div>
+                <div class="pins-container">
+                    <div class="pin-column">
+                        <div class="pin">3V3</div>
+                        <div class="pin">EN</div>
+                        <div class="pin used">36</div>
+                        <div class="pin used">39</div>
+                        <div class="pin">34</div>
+                        <div class="pin used">35</div>
+                        <div class="pin used">32</div>
+                        <div class="pin used">33</div>
+                        <div class="pin used">25</div>
+                        <div class="pin used">26</div>
+                        <div class="pin used">27</div>
+                        <div class="pin used">14</div>
+                        <div class="pin used">12</div>
+                        <div class="pin">GND</div>
+                        <div class="pin used">13</div>
+                    </div>
+                    <div class="pin-column">
+                        <div class="pin">VIN</div>
+                        <div class="pin">GND</div>
+                        <div class="pin used">23</div>
+                        <div class="pin used">22</div>
+                        <div class="pin">TX</div>
+                        <div class="pin">RX</div>
+                        <div class="pin used">21</div>
+                        <div class="pin">GND</div>
+                        <div class="pin used">19</div>
+                        <div class="pin used">18</div>
+                        <div class="pin used">5</div>
+                        <div class="pin used">17</div>
+                        <div class="pin used">16</div>
+                        <div class="pin used">4</div>
+                        <div class="pin used">2</div>
+                        <div class="pin used">15</div>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Right Panel - LiDAR & Peripherals -->
+            <div>
+                <div class="connections-panel lidar">
+                    <h3 class="section-title">📡 LiDAR (RPLiDAR A1)</h3>
+                    <div class="connection-item">
+                        <span class="gpio-badge">GPIO 16</span>
+                        <div class="connection-info">
+                            <div class="connection-name">LIDAR_RX</div>
+                            <div class="connection-type">UART2 RX - سلك أبيض</div>
+                        </div>
+                    </div>
+                    <div class="connection-item">
+                        <span class="gpio-badge">GPIO 17</span>
+                        <div class="connection-info">
+                            <div class="connection-name">LIDAR_TX</div>
+                            <div class="connection-type">UART2 TX - سلك أخضر</div>
+                        </div>
+                    </div>
+                    <div class="connection-item">
+                        <span class="gpio-badge">GPIO 5</span>
+                        <div class="connection-info">
+                            <div class="connection-name">LIDAR_MOTOR_PWM</div>
+                            <div class="connection-type">PWM Ch.8 - موتور الدوران</div>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="connections-panel peripherals" style="margin-top: 20px;">
+                    <h3 class="section-title">🔌 مكونات إضافية</h3>
+                    <div class="connection-item">
+                        <span class="gpio-badge">GPIO 13</span>
+                        <div class="connection-info">
+                            <div class="connection-name">LED_STRIP_PIN</div>
+                            <div class="connection-type">Output - شريط LED WS2812B</div>
+                        </div>
+                    </div>
+                    <div class="connection-item">
+                        <span class="gpio-badge">GPIO 22</span>
+                        <div class="connection-info">
+                            <div class="connection-name">RELAY_1_PIN</div>
+                            <div class="connection-type">Output - ريلاي 1</div>
+                        </div>
+                    </div>
+                    <div class="connection-item">
+                        <span class="gpio-badge">GPIO 12</span>
+                        <div class="connection-info">
+                            <div class="connection-name">BUZZER_PIN</div>
+                            <div class="connection-type">PWM Ch.2 - الجرس</div>
+                        </div>
+                    </div>
+                    <div class="connection-item">
+                        <span class="gpio-badge">GPIO 2</span>
+                        <div class="connection-info">
+                            <div class="connection-name">RF_RECEIVER_PIN</div>
+                            <div class="connection-type">Input - استقبال 433MHz</div>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="connections-panel power" style="margin-top: 20px;">
+                    <h3 class="section-title">⚡ حساس البطارية</h3>
+                    <div class="connection-item">
+                        <span class="gpio-badge">GPIO 35</span>
+                        <div class="connection-info">
+                            <div class="connection-name">VOLTAGE_SENSOR_PIN</div>
+                            <div class="connection-type">ADC1 Input Only - قراءة الفولت</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <!-- PWM Channels -->
+        <div class="pwm-section">
+            <h3 class="section-title" style="color: #00d4ff; border-color: #00d4ff;">⚙️ قنوات PWM المستخدمة</h3>
+            <div class="pwm-grid">
+                <div class="pwm-card">
+                    <div class="pwm-channel">Ch. 0</div>
+                    <div class="pwm-label">محرك يمين<br>Timer 0</div>
+                </div>
+                <div class="pwm-card">
+                    <div class="pwm-channel">Ch. 1</div>
+                    <div class="pwm-label">محرك يسار<br>Timer 0</div>
+                </div>
+                <div class="pwm-card">
+                    <div class="pwm-channel">Ch. 2</div>
+                    <div class="pwm-label">الجرس<br>Timer 0</div>
+                </div>
+                <div class="pwm-card" style="border-color: #a855f7;">
+                    <div class="pwm-channel" style="color: #a855f7;">Ch. 8</div>
+                    <div class="pwm-label">موتور LiDAR<br>Timer 1 (منفصل)</div>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Summary -->
+        <div class="summary">
+            <div class="summary-card">
+                <div class="summary-icon">📤</div>
+                <div class="summary-number">9</div>
+                <div class="summary-label">GPIO Outputs</div>
+            </div>
+            <div class="summary-card">
+                <div class="summary-icon">📥</div>
+                <div class="summary-number">7</div>
+                <div class="summary-label">GPIO Inputs</div>
+            </div>
+            <div class="summary-card">
+                <div class="summary-icon">📡</div>
+                <div class="summary-number">2</div>
+                <div class="summary-label">UART2 (LiDAR)</div>
+            </div>
+        </div>
+        
+        <footer>
+            <p>📅 تم التحديث: ديسمبر 2024 | 🤖 RoboNoor2 Project</p>
+            <p style="margin-top: 10px; font-size: 0.8rem;">ESP32 DevKit V1 - PlatformIO</p>
+        </footer>
+    </div>
+</body>
+</html>

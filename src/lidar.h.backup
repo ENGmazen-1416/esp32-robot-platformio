@@ -1,0 +1,121 @@
+#ifndef LIDAR_H
+#define LIDAR_H
+
+#include <Arduino.h>
+#include "rplidar.h"
+
+// ================================================================================================
+// 📡 LIDAR MANAGER - RPLiDAR A1 Integration
+// ================================================================================================
+
+class LidarManager {
+private:
+    HardwareSerial* lidarSerial;
+    RPlidar* rplidar;
+    
+    // Motor control
+    int motorPin;
+    int motorSpeed;
+    bool isScanning;
+    
+    // Data storage
+    struct ScanPoint {
+        float angle;      // degrees
+        float distance;   // mm
+        uint8_t quality;
+        bool valid;
+    };
+    
+    static const int MAX_POINTS = 360;  // تخزين نقطة لكل درجة
+    ScanPoint scanData[MAX_POINTS];
+    
+    // Robot Pose (موقع الروبوت)
+    struct RobotPose {
+        float x = 0;      // cm
+        float y = 0;      // cm
+        float angle = 0;  // degrees
+    };
+    RobotPose currentPose;
+    
+    // Statistics
+    unsigned long lastUpdateTime;
+    int pointCount;
+    float minDistance;
+    float maxDistance;
+    
+    // Debug printing control
+    bool debugPrintEnabled;
+    
+    // SLAM Streaming control
+    bool streamingEnabled;
+    
+    // FreeRTOS Task (Core 1 - منفصل!)
+    TaskHandle_t lidarTaskHandle;
+    static void lidarTask(void* param);
+    
+    // Obstacle detection zones
+    float frontMinDist;
+    float backMinDist;
+    float leftMinDist;
+    float rightMinDist;
+    
+    // Static callback handler
+    static LidarManager* instance;
+    static void dataCallback(RPlidar* lidar, uint16_t dist, uint16_t angle_q6, uint8_t newRotFlag, int8_t quality);
+    
+    // Internal methods
+    void processDataPoint(uint16_t dist, uint16_t angle_q6, uint8_t newRotFlag, int8_t quality);
+    void updateZoneDistances();
+    
+public:
+    LidarManager();
+    ~LidarManager();
+    
+    void begin(int rx, int tx, int motorPwmPin);
+    void startMotor();
+    void stopMotor();
+    void setMotorSpeed(int speed);
+    
+    bool startScan();
+    void stopScan();
+    void update();
+    
+    // Data access
+    bool isActive();
+    int getPointCount();
+    float getMinDistance();
+    float getMaxDistance();
+    
+    // Zone distances (for obstacle avoidance)
+    float getFrontDistance();   // 0° ± 45°
+    float getBackDistance();    // 180° ± 45°
+    float getLeftDistance();    // 270° ± 45°
+    float getRightDistance();   // 90° ± 45°
+    
+    // Get specific angle distance
+    float getDistanceAtAngle(int angle);
+    
+    // Debug control
+    void enableDebugPrint(bool enable);
+    bool isDebugPrintEnabled();
+    
+    // SLAM Data Streaming
+    void startStreaming();
+    void stopStreaming();
+    bool isStreaming();
+    String getAllScanPoints();  // جميع النقاط للـ SLAM
+    
+    // Robot Pose Management
+    void updatePose(float deltaX, float deltaY, float deltaAngle);
+    void setPose(float x, float y, float angle);
+    void getPose(float &x, float &y, float &angle);
+    void resetPose();
+    
+    // Status
+    String getStatus();
+};
+
+extern LidarManager lidar;
+
+#endif
+
